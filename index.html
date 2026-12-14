@@ -1,0 +1,1591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sri Lanka Mercantile OT Calculator</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+  .cell-input{width:100%;border:1px solid #e2e8f0;border-radius:.375rem;padding:.35rem .5rem;font-size:.875rem;background:#fff}
+  .cell-input:focus,.set-input:focus{outline:2px solid #6366f1;outline-offset:0;border-color:#6366f1}
+  .cell-input.invalid{border-color:#ef4444;background:#fef2f2}
+  .cell-input.lowconf{border-color:#f59e0b;background:#fffbeb}
+  .set-input{width:100%;border:1px solid #cbd5e1;border-radius:.375rem;padding:.3rem .45rem;font-size:.875rem;background:#fff}
+  tr.row-holiday{background:#fff7ed}
+  tr.row-sunday{background:#fef2f2}
+  tr.row-sat{background:#f0f9ff}
+  .dropzone.drag{border-color:#6366f1;background:#eef2ff}
+  .note{font-size:.72rem;color:#64748b;line-height:1.15}
+  .cell-input.warn{border-color:#f59e0b;background:#fffbeb;box-shadow:0 0 0 1px #fde68a}
+  .src-img{height:26px;max-width:none;border:1px solid #e2e8f0;border-radius:3px;background:#fff}
+</style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+
+<header class="bg-gradient-to-r from-indigo-700 to-indigo-500 text-white shadow">
+  <div class="max-w-7xl mx-auto px-4 py-5 flex items-center gap-3">
+    <i class="fa-solid fa-clock-rotate-left text-3xl"></i>
+    <div>
+      <h1 class="text-2xl font-bold leading-tight">Mercantile OT Calculator</h1>
+      <p class="text-indigo-100 text-sm">Sri Lanka &middot; scan a timesheet, verify, calculate, export PDF</p>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+  <div class="grid lg:grid-cols-3 gap-6">
+    <!-- Upload -->
+    <section class="bg-white rounded-xl shadow p-4 lg:col-span-1">
+      <h2 class="font-semibold text-lg mb-3"><i class="fa-solid fa-image text-indigo-600 mr-2"></i>1. Upload timesheet</h2>
+
+      <label id="dropzone" for="fileInput" class="dropzone block border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer hover:border-indigo-400 transition">
+        <i class="fa-solid fa-cloud-arrow-up text-4xl text-indigo-400 mb-2"></i>
+        <p class="font-medium">Drag &amp; drop an image here</p>
+        <p class="text-xs text-slate-500">or click to browse (JPG, PNG)</p>
+        <input id="fileInput" type="file" accept="image/*" class="hidden">
+      </label>
+      <p class="text-xs text-slate-500 mt-2">Only the <b>Date</b>, <b>In Time</b> and <b>Out Time</b> columns are read. Name, employee no. and the sheet's own OT columns are ignored.</p>
+
+      <div id="previewWrap" class="hidden mt-4">
+        <div class="border rounded-lg bg-slate-50 max-h-96 overflow-auto">
+          <canvas id="previewCanvas" class="w-full h-auto block"></canvas>
+        </div>
+        <div class="flex flex-wrap gap-2 mt-3">
+          <button id="rotL" class="px-3 py-1.5 text-sm bg-slate-100 hover:bg-slate-200 rounded-lg" title="Rotate left"><i class="fa-solid fa-rotate-left"></i></button>
+          <button id="rotR" class="px-3 py-1.5 text-sm bg-slate-100 hover:bg-slate-200 rounded-lg" title="Rotate right"><i class="fa-solid fa-rotate-right"></i></button>
+          <button id="scanBtn" class="flex-1 px-3 py-1.5 text-sm bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Scan date &amp; times</button>
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-600 mt-2">
+          <input type="checkbox" id="autoRotate" checked> Detect the correct orientation automatically
+        </label>
+        <div id="progressWrap" class="hidden mt-3">
+          <div class="h-2 bg-slate-200 rounded-full overflow-hidden"><div id="progressBar" class="h-2 bg-indigo-500 w-0 transition-all"></div></div>
+          <p id="progressText" class="text-xs text-slate-500 mt-1">Starting...</p>
+        </div>
+        <p id="ocrMsg" class="text-sm mt-2"></p>
+        <details id="rawWrap" class="hidden mt-2 text-xs">
+          <summary class="cursor-pointer text-slate-600">Show raw OCR text (for troubleshooting)</summary>
+          <textarea id="rawText" rows="8" readonly class="w-full border rounded-lg p-2 font-mono mt-1"></textarea>
+        </details>
+      </div>
+
+      <details class="mt-4 text-sm">
+        <summary class="cursor-pointer font-medium text-slate-700"><i class="fa-solid fa-calendar-day text-orange-500 mr-1"></i>Mercantile holiday list</summary>
+        <p class="text-xs text-slate-500 mt-2 mb-1">One date per line (YYYY-MM-DD). Rows with these dates are auto-ticked as holidays. Pre-filled with fixed-date holidays only &mdash; <b>add the Poya days and other holidays from the official Mercantile Holiday circular</b>, which changes every year.</p>
+        <textarea id="holidayList" rows="8" class="w-full border rounded-lg p-2 font-mono text-xs"></textarea>
+        <div class="flex gap-2 mt-2">
+          <button id="saveHolidays" class="px-3 py-1.5 text-xs bg-indigo-600 text-white rounded-lg">Save &amp; apply</button>
+          <button id="resetHolidays" class="px-3 py-1.5 text-xs bg-slate-100 rounded-lg">Reset</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- Summary + Settings -->
+    <section class="lg:col-span-2 space-y-4">
+      <div class="bg-white rounded-xl shadow p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="font-semibold text-lg"><i class="fa-solid fa-chart-simple text-indigo-600 mr-2"></i>Summary</h2>
+          <button id="pdfBtn" class="px-3 py-1.5 text-sm bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-medium"><i class="fa-solid fa-file-pdf mr-1"></i>Export PDF</button>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div class="rounded-lg bg-slate-50 p-3">
+            <p class="text-xs text-slate-500">Normal working hours</p>
+            <p id="sNormal" class="text-xl font-bold">0:00</p><p id="sNormalD" class="text-xs text-slate-400">0.00 h</p>
+          </div>
+          <div class="rounded-lg bg-sky-50 p-3">
+            <p class="text-xs text-sky-700">Pre-OT</p>
+            <p id="sPre" class="text-xl font-bold text-sky-800">0:00</p><p id="sPreD" class="text-xs text-sky-500">0.00 h</p>
+          </div>
+          <div class="rounded-lg bg-emerald-50 p-3">
+            <p class="text-xs text-emerald-700">After-OT</p>
+            <p id="sAfter" class="text-xl font-bold text-emerald-800">0:00</p><p id="sAfterD" class="text-xs text-emerald-500">0.00 h</p>
+          </div>
+          <div class="rounded-lg bg-orange-50 p-3">
+            <p class="text-xs text-orange-700">Holiday OT</p>
+            <p id="sHol" class="text-xl font-bold text-orange-800">0:00</p><p id="sHolD" class="text-xs text-orange-500">0.00 h</p>
+          </div>
+          <div class="rounded-lg bg-indigo-600 text-white p-3 col-span-2 md:col-span-1">
+            <p class="text-xs text-indigo-100">GRAND TOTAL OT</p>
+            <p id="sGrand" class="text-2xl font-bold">0:00</p><p id="sGrandD" class="text-xs text-indigo-200">0.00 h</p>
+          </div>
+        </div>
+        <p class="text-xs text-slate-500 mt-3"><span id="sDays">0</span> day(s) entered. Holiday OT = all hours worked on Sundays and Mercantile holidays. Totals are shown as h:mm and decimal hours.</p>
+        <div class="mt-3">
+          <label class="text-xs text-slate-500">Employee / note for the PDF header (optional)</label>
+          <input id="reportName" type="text" class="set-input mt-1" placeholder="e.g. Emp 4762 - September 2026">
+        </div>
+      </div>
+
+      <details id="settingsCard" class="bg-white rounded-xl shadow p-4" open>
+        <summary class="font-semibold text-lg cursor-pointer"><i class="fa-solid fa-sliders text-indigo-600 mr-2"></i>Settings &mdash; OT rules</summary>
+        <p class="text-xs text-slate-500 mt-2">Change any rule and every row and total recalculates immediately. Settings are remembered in this browser.</p>
+        <div class="grid md:grid-cols-3 gap-4 mt-3" id="settingsGrid"></div>
+        <div class="flex flex-wrap items-center gap-3 mt-4">
+          <button id="resetSettings" class="px-3 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 rounded-lg"><i class="fa-solid fa-rotate-left mr-1"></i>Reset to default rules</button>
+          <p id="rulesLine" class="text-xs text-slate-500"></p>
+        </div>
+      </details>
+    </section>
+  </div>
+
+  <!-- Online save -->
+  <section class="bg-white rounded-xl shadow p-4">
+    <h2 class="font-semibold text-lg mb-3"><i class="fa-solid fa-cloud text-indigo-600 mr-2"></i>Save online</h2>
+    <div id="loginBox" class="flex flex-wrap gap-2">
+      <input id="email" type="email" class="set-input" style="max-width:16rem" placeholder="Email">
+      <input id="password" type="password" class="set-input" style="max-width:16rem" placeholder="Password">
+      <button id="loginBtn" class="px-3 py-1.5 text-sm bg-indigo-600 text-white rounded-lg">Sign in</button>
+    </div>
+    <div id="cloudBox" class="hidden flex flex-wrap items-center gap-2">
+      <button id="saveOnline" class="px-3 py-1.5 text-sm bg-indigo-600 text-white rounded-lg">Save this sheet</button>
+      <select id="sheetList" class="set-input" style="max-width:18rem"></select>
+      <button id="openOnline" class="px-3 py-1.5 text-sm bg-slate-100 rounded-lg">Open</button>
+      <button id="deleteOnline" class="px-3 py-1.5 text-sm bg-red-50 text-red-600 rounded-lg">Delete</button>
+      <button id="logoutBtn" class="px-3 py-1.5 text-sm bg-slate-100 rounded-lg">Sign out</button>
+    </div>
+    <p id="cloudMsg" class="text-sm text-slate-600 mt-2"></p>
+  </section>
+
+  <!-- Table -->
+  <section class="bg-white rounded-xl shadow p-4">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <h2 class="font-semibold text-lg"><i class="fa-solid fa-table text-indigo-600 mr-2"></i>2. Verify &amp; edit extracted data</h2>
+      <div class="flex flex-wrap gap-2">
+        <button id="addRow" class="px-3 py-1.5 text-sm bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg"><i class="fa-solid fa-plus mr-1"></i>Add row</button>
+        <button id="sampleBtn" class="px-3 py-1.5 text-sm bg-slate-100 hover:bg-slate-200 rounded-lg"><i class="fa-solid fa-flask mr-1"></i>Load sample</button>
+        <button id="csvBtn" class="px-3 py-1.5 text-sm bg-slate-100 hover:bg-slate-200 rounded-lg"><i class="fa-solid fa-file-csv mr-1"></i>CSV</button>
+        <button id="pdfBtn2" class="px-3 py-1.5 text-sm bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg"><i class="fa-solid fa-file-pdf mr-1"></i>PDF</button>
+        <button id="clearBtn" class="px-3 py-1.5 text-sm bg-red-50 hover:bg-red-100 text-red-600 rounded-lg"><i class="fa-solid fa-trash mr-1"></i>Clear</button>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-slate-50 text-slate-600 text-left">
+          <tr>
+            <th class="p-2 w-8">#</th>
+            <th class="p-2">Date</th>
+            <th class="p-2">Day</th>
+            <th class="p-2 text-center">Holiday</th>
+            <th class="p-2 text-center whitespace-nowrap">No OT</th>
+            <th class="p-2">Time In</th>
+            <th class="p-2">Time Out</th>
+            <th class="p-2 text-center">Pre-OT</th>
+            <th class="p-2 text-center">After-OT</th>
+            <th class="p-2 text-center">Holiday OT</th>
+            <th class="p-2 text-center">Total OT</th>
+            <th class="p-2">Note</th>
+            <th class="p-2">Source</th>
+            <th class="p-2 w-8"></th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <p id="emptyMsg" class="text-center text-slate-400 py-8">No rows yet. Upload an image, load the sample, or add a row.</p>
+    <p class="text-xs text-slate-500 mt-3">Time formats accepted: <code>07:15 AM</code>, <code>6:30 PM</code>, <code>18:30</code>, <code>18:30:00</code>. Use <code>24:00</code> or <code>26:00</code> for work that runs past midnight. Sundays are always treated as holidays.</p>
+  </section>
+</main>
+
+<script>
+/* ============================ CONFIG ============================ */
+const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const DEFAULT_SETTINGS = {
+  weekday : { start:'08:30', end:'17:00', minPre:60, minPost:60, cutoff:'17:00' },
+  saturday: { start:'08:30', end:'13:00', minPre:60, minPost:60, cutoff:'13:30' },
+  lateCancel:false, lateAfter:'09:00',
+  round:0
+};
+const SET_KEY = 'slOtSettings';
+const DEFAULT_HOLIDAYS = [
+  '2026-01-15 # Tamil Thai Pongal Day',
+  '2026-02-04 # National Day',
+  '2026-04-13 # Day before Sinhala & Tamil New Year',
+  '2026-04-14 # Sinhala & Tamil New Year',
+  '2026-05-01 # May Day',
+  '2026-12-25 # Christmas Day'
+].join('\n');
+const HOL_KEY = 'slOtHolidays';
+
+// Sample = the 24 rows of the attendance report used while building this tool
+const SAMPLE = [
+ ['2026-09-01','06:52:00','18:05:00'],['2026-09-02','06:51:00','18:35:00'],['2026-09-03','06:55:00','18:30:00'],
+ ['2026-09-04','06:57:00','19:09:00'],['2026-09-05','07:09:00','18:15:00'],['2026-09-06','07:00:00','21:00:00'],
+ ['2026-09-07','06:49:00','18:22:00'],['2026-09-08','07:04:00','18:13:00'],['2026-09-09','06:50:00','18:00:00'],
+ ['2026-09-11','09:32:00','18:02:00'],['2026-09-12','06:48:00','18:23:00'],['2026-09-13','07:00:00','22:00:00'],
+ ['2026-09-14','06:55:00','18:00:00'],['2026-09-15','06:38:00','18:03:00'],['2026-09-16','06:50:00','20:18:00'],
+ ['2026-09-17','06:55:00','19:02:00'],['2026-09-18','07:03:00','22:30:00'],['2026-09-19','07:00:00','18:30:00'],
+ ['2026-09-22','07:00:00','18:30:00'],['2026-09-23','07:00:00','19:00:00'],['2026-09-24','07:00:00','18:30:00'],
+ ['2026-09-25','06:45:00','18:30:00'],['2026-09-29','07:04:00','18:45:00'],['2026-09-30','06:58:00','26:00:00']
+];
+
+/* ============================ HELPERS ============================ */
+// 1. Parse time strings (AM/PM and 24h, optional seconds) -> minutes from midnight, or null.
+//    24h hours up to 29 are allowed so work past midnight can be typed as 24:00, 26:00 ...
+function parseTime(str){
+  if(str == null) return null;
+  let s = String(str).trim().toUpperCase().replace(/\./g,':').replace(/\s+/g,' ');
+  if(!s) return null;
+  const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s?([AP])\.?M?$|^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if(!m) return null;
+  let h, min, ap = null;
+  if(m[1] !== undefined){ h = +m[1]; min = +m[2]; ap = m[4]; }
+  else { h = +m[5]; min = +m[6]; }
+  if(min > 59) return null;
+  if(ap){
+    if(h < 1 || h > 12) return null;
+    if(ap === 'A' && h === 12) h = 0;
+    if(ap === 'P' && h !== 12) h += 12;
+  } else if(h > 29) return null;
+  return h*60 + min;
+}
+function fmtHM(mins){
+  mins = Math.round(mins);
+  const h = Math.floor(mins/60), m = mins % 60;
+  return h + ':' + String(m).padStart(2,'0');
+}
+function fmtDec(mins){ return (mins/60).toFixed(2) + ' h'; }
+function dayOf(dateStr){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(dateStr||'')) return null;
+  const [y,mo,d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, mo-1, d);
+  if(dt.getFullYear()!==y || dt.getMonth()!==mo-1 || dt.getDate()!==d) return null;
+  return dt.getDay();
+}
+function getHolidaySet(){
+  let txt; try{ txt = localStorage.getItem(HOL_KEY); }catch(e){}
+  if(txt == null) txt = DEFAULT_HOLIDAYS;
+  const set = new Set();
+  txt.split('\n').forEach(l=>{
+    const m = l.match(/(\d{4}-\d{2}-\d{2})/);
+    if(m) set.add(m[1]);
+  });
+  return set;
+}
+
+/* ============================ SETTINGS ============================ */
+function cloneDefaults(){ return JSON.parse(JSON.stringify(DEFAULT_SETTINGS)); }
+function loadSettings(){
+  const s = cloneDefaults();
+  try{
+    const saved = JSON.parse(localStorage.getItem(SET_KEY) || 'null');
+    if(saved){
+      ['weekday','saturday'].forEach(k=>{ if(saved[k]) Object.assign(s[k], saved[k]); });
+      if('lateCancel' in saved) s.lateCancel = !!saved.lateCancel;
+      if(saved.lateAfter) s.lateAfter = saved.lateAfter;
+      if('round' in saved) s.round = +saved.round || 0;
+    }
+  }catch(e){}
+  return s;
+}
+function saveSettings(){ try{ localStorage.setItem(SET_KEY, JSON.stringify(SETTINGS)); }catch(e){} }
+let SETTINGS = loadSettings();
+const tm = (str, fallback)=>{ const v = parseTime(str); return v == null ? fallback : v; };
+
+function rulesLines(){
+  const S = SETTINGS, out = [];
+  const blk = (name, c)=> name + ': ' + c.start + ' - ' + c.end +
+    '. Pre-OT only if In Time is at least ' + c.minPre + ' min before ' + c.start +
+    '; After-OT only if Out Time is at least ' + c.minPost + ' min after ' + c.end +
+    '; no Pre/After-OT if Out Time is before ' + c.cutoff + '.';
+  out.push(blk('Mon-Fri', S.weekday));
+  out.push(blk('Saturday', S.saturday));
+  out.push('Sundays and Mercantile holidays: every hour worked is Holiday OT.');
+  if(S.lateCancel) out.push('After-OT is cancelled when In Time is later than ' + S.lateAfter + '.');
+  if(S.round) out.push('OT is rounded down to the nearest ' + S.round + ' minutes.');
+  return out;
+}
+
+// 2 & 3. Threshold + early-leave validation, and the full row calculation
+function calcRow(row){
+  const res = calcHours(row);
+  if(row.noOt && res.valid){ res.pre = res.after = res.holiday = res.total = 0; res.note = 'No OT (ticked)'; }
+  return res;
+}
+function calcHours(row){
+  const res = { normal:0, pre:0, after:0, holiday:0, total:0, valid:false, inBad:false, outBad:false, note:'' };
+  const tin = parseTime(row.timeIn), tout0 = parseTime(row.timeOut);
+  res.inBad  = !!row.timeIn  && tin == null;
+  res.outBad = !!row.timeOut && tout0 == null;
+  if(tin == null || tout0 == null) return res;
+  let tout = tout0;
+  if(tout < tin) tout += 1440;            // crossed midnight
+  res.valid = true;
+  const step = SETTINGS.round > 0 ? SETTINGS.round : 0;
+  const rnd = v => step ? Math.floor(v/step)*step : v;
+  const notes = [];
+
+  const dow = dayOf(row.date);
+  if(row.holiday || dow === 0){
+    res.holiday = rnd(tout - tin);        // all worked time is holiday OT
+    res.total = res.holiday;
+    notes.push(dow === 0 && !row.holiday ? 'Sunday - all hours' : 'Holiday - all hours');
+    if(tout >= 1440) notes.push('past midnight');
+    res.note = notes.join(', ');
+    return res;
+  }
+  const c = (dow === 6) ? SETTINGS.saturday : SETTINGS.weekday;
+  const start = tm(c.start, 510), end = tm(c.end, dow === 6 ? 780 : 1020), cutoff = tm(c.cutoff, end);
+
+  // Normal hours: overlap with the standard window
+  res.normal = Math.max(0, Math.min(tout, end) - Math.max(tin, start));
+
+  if(tout < cutoff){
+    // Strict condition: left before the cut-off -> no Pre-OT and no After-OT
+    if(start - tin > 0 || tout - end > 0 || true) notes.push('Left before ' + c.cutoff + ' - no OT');
+  } else {
+    const preRaw = start - tin;
+    if(preRaw > 0){
+      if(preRaw >= c.minPre) res.pre = preRaw;
+      else notes.push('Pre-OT ' + fmtHM(preRaw) + ' is under ' + c.minPre + ' min');
+    }
+    const postRaw = tout - end;
+    if(postRaw > 0){
+      if(postRaw >= c.minPost) res.after = postRaw;
+      else notes.push('After-OT ' + fmtHM(postRaw) + ' is under ' + c.minPost + ' min');
+    }
+    if(SETTINGS.lateCancel && tin > tm(SETTINGS.lateAfter, 540) && res.after > 0){
+      res.after = 0; notes.push('Late arrival - After-OT cancelled');
+    }
+  }
+  res.pre = rnd(res.pre); res.after = rnd(res.after);
+  res.total = res.pre + res.after;
+  if(tout >= 1440) notes.push('past midnight');
+  res.note = notes.join('; ');
+  return res;
+}
+
+/* ============================ STATE & TABLE ============================ */
+let rows = [];
+let uid = 1;
+const tbody = document.getElementById('tbody');
+
+function newRow(o={}){
+  return { id: uid++, date:o.date||'', holiday:!!o.holiday, noOt:!!o.noOt, timeIn:o.timeIn||'', timeOut:o.timeOut||'',
+           flags:Object.assign({}, o.flags||o.lc||{}), alt:Object.assign({}, o.alt||{}), src:o.src||'' };
+}
+function autoHoliday(row){
+  if(row.date && getHolidaySet().has(row.date)) row.holiday = true;
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function renderTable(){
+  tbody.innerHTML = '';
+  rows.forEach((row, i)=>{
+    const tr = document.createElement('tr');
+    tr.dataset.id = row.id;
+    tr.className = 'border-t';
+    tr.innerHTML = `
+      <td class="p-2 text-slate-400">${i+1}</td>
+      <td class="p-2 min-w-[9.5rem]"><input type="date" class="cell-input" data-f="date" value="${esc(row.date)}"></td>
+      <td class="p-2 whitespace-nowrap" data-c="day"></td>
+      <td class="p-2 text-center"><input type="checkbox" class="w-4 h-4 accent-orange-500" data-f="holiday" ${row.holiday?'checked':''}></td>
+      <td class="p-2 text-center"><input type="checkbox" class="w-4 h-4 accent-red-500" data-f="noOt" title="Tick to remove OT for this day" ${row.noOt?'checked':''}></td>
+      <td class="p-2 min-w-[7rem]"><input type="text" class="cell-input" data-f="timeIn" placeholder="07:15 AM" value="${esc(row.timeIn)}"></td>
+      <td class="p-2 min-w-[7rem]"><input type="text" class="cell-input" data-f="timeOut" placeholder="06:30 PM" value="${esc(row.timeOut)}"></td>
+      <td class="p-2 text-center font-medium text-sky-700" data-c="pre"></td>
+      <td class="p-2 text-center font-medium text-emerald-700" data-c="after"></td>
+      <td class="p-2 text-center font-medium text-orange-700" data-c="hol"></td>
+      <td class="p-2 text-center font-bold" data-c="total"></td>
+      <td class="p-2 note min-w-[10rem]" data-c="note"></td>
+      <td class="p-2">${row.src ? '<img class="src-img" alt="source" title="Date / In / Out as read from your photo" src="'+row.src+'">' : ''}</td>
+      <td class="p-2"><button class="text-slate-400 hover:text-red-500" data-del title="Delete row"><i class="fa-solid fa-xmark"></i></button></td>`;
+    tbody.appendChild(tr);
+    updateRowView(tr, row);
+  });
+  document.getElementById('emptyMsg').classList.toggle('hidden', rows.length > 0);
+  updateSummary();
+}
+
+function updateRowView(tr, row){
+  const res = calcRow(row);
+  const dow = dayOf(row.date);
+  const dayCell = tr.querySelector('[data-c=day]');
+  dayCell.textContent = dow == null ? '—' : DAY_NAMES[dow].slice(0,3) + (dow===0?' (Holiday)':'');
+  tr.classList.remove('row-holiday','row-sunday','row-sat');
+  if(dow === 0) tr.classList.add('row-sunday');
+  else if(row.holiday) tr.classList.add('row-holiday');
+  else if(dow === 6) tr.classList.add('row-sat');
+
+  const dash = '–';
+  const show = (v)=> res.valid ? (v>0 ? fmtHM(v) : dash) : '';
+  tr.querySelector('[data-c=pre]').textContent   = show(res.pre);
+  tr.querySelector('[data-c=after]').textContent = show(res.after);
+  tr.querySelector('[data-c=hol]').textContent   = show(res.holiday);
+  tr.querySelector('[data-c=total]').textContent = show(res.total);
+  tr.querySelector('[data-c=note]').textContent  = res.note;
+  tr.querySelector('[data-f=timeIn]').classList.toggle('invalid', res.inBad);
+  tr.querySelector('[data-f=timeOut]').classList.toggle('invalid', res.outBad);
+  ['date','timeIn','timeOut'].forEach(f=>{
+    const el = tr.querySelector('[data-f='+f+']');
+    el.classList.toggle('warn', !!(row.flags && row.flags[f]));
+    el.title = (row.flags && row.flags[f])
+      ? 'Please check against the Source picture.' + (row.alt && row.alt[f] ? ' Other readings: ' + [].concat(row.alt[f]).join(', ') : '') : '';
+  });
+}
+
+function totals(){
+  const t = { normal:0, pre:0, after:0, hol:0, days:0, grand:0 };
+  rows.forEach(r=>{
+    const c = calcRow(r);
+    if(!c.valid) return;
+    t.days++; t.normal+=c.normal; t.pre+=c.pre; t.after+=c.after; t.hol+=c.holiday;
+  });
+  t.grand = t.pre + t.after + t.hol;
+  return t;
+}
+// 4. Recalculate totals
+function updateSummary(){
+  const t = totals();
+  const set = (id,v)=>{ document.getElementById(id).textContent = fmtHM(v); document.getElementById(id+'D').textContent = fmtDec(v); };
+  set('sNormal',t.normal); set('sPre',t.pre); set('sAfter',t.after); set('sHol',t.hol); set('sGrand',t.grand);
+  document.getElementById('sDays').textContent = t.days;
+  document.getElementById('rulesLine').textContent = 'Mon-Fri ' + SETTINGS.weekday.start + '-' + SETTINGS.weekday.end +
+    ' | Sat ' + SETTINGS.saturday.start + '-' + SETTINGS.saturday.end;
+}
+
+tbody.addEventListener('input', e=>{
+  const tr = e.target.closest('tr'); if(!tr) return;
+  const row = rows.find(r=>r.id == tr.dataset.id); if(!row) return;
+  const f = e.target.dataset.f; if(!f) return;
+  if(f === 'holiday' || f === 'noOt') row[f] = e.target.checked;
+  else {
+    row[f] = e.target.value;
+  }
+  if(row.flags && f !== 'holiday' && f !== 'noOt') row.flags[f] = false;
+  if(f === 'date'){
+    autoHoliday(row);
+    tr.querySelector('[data-f=holiday]').checked = row.holiday;
+  }
+  updateRowView(tr, row);
+  updateSummary();
+});
+tbody.addEventListener('click', e=>{
+  const b = e.target.closest('[data-del]'); if(!b) return;
+  const id = b.closest('tr').dataset.id;
+  rows = rows.filter(r=>r.id != id);
+  renderTable();
+});
+
+document.getElementById('addRow').onclick = ()=>{
+  let date = '';
+  const last = rows[rows.length-1];
+  if(last && dayOf(last.date) != null){
+    const [y,m,d] = last.date.split('-').map(Number);
+    const nx = new Date(y,m-1,d+1);
+    date = nx.getFullYear()+'-'+String(nx.getMonth()+1).padStart(2,'0')+'-'+String(nx.getDate()).padStart(2,'0');
+  }
+  const r = newRow({date}); autoHoliday(r); rows.push(r); renderTable();
+};
+document.getElementById('clearBtn').onclick = ()=>{ if(!rows.length || confirm('Remove all rows?')){ rows=[]; renderTable(); } };
+document.getElementById('sampleBtn').onclick = ()=>{
+  if(rows.length && !confirm('Replace the current rows with the sample timesheet?')) return;
+  rows = [];
+  SAMPLE.forEach(([d,i,o])=>{ const r=newRow({date:d,timeIn:i,timeOut:o}); autoHoliday(r); rows.push(r); });
+  renderTable();
+};
+document.getElementById('csvBtn').onclick = ()=>{
+  const head = ['Date','Day','Holiday','Time In','Time Out','Pre-OT','After-OT','Holiday OT','Total OT','Note'];
+  const lines = [head.join(',')];
+  rows.forEach(r=>{
+    const c = calcRow(r), d = dayOf(r.date);
+    lines.push([r.date, d==null?'':DAY_NAMES[d], (r.holiday||d===0)?'Yes':'No', r.timeIn, r.timeOut,
+      c.valid?fmtHM(c.pre):'', c.valid?fmtHM(c.after):'', c.valid?fmtHM(c.holiday):'', c.valid?fmtHM(c.total):'',
+      '"'+c.note.replace(/"/g,'""')+'"'].join(','));
+  });
+  const blob = new Blob([lines.join('\n')], {type:'text/csv'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'ot-report.csv'; a.click();
+};
+
+/* ============================ SETTINGS UI ============================ */
+function buildSettingsUI(){
+  const grid = document.getElementById('settingsGrid');
+  const field = (label, path, type, extra='')=>
+    `<label class="block text-xs text-slate-600">${label}
+       <input class="set-input mt-0.5" data-s="${path}" type="${type}" ${extra}></label>`;
+  const dayBlock = (key, title, color)=>`
+    <div class="rounded-lg border border-slate-200 p-3 space-y-2">
+      <h3 class="font-semibold text-sm ${color}">${title}</h3>
+      <div class="grid grid-cols-2 gap-2">
+        ${field('Shift start', key+'.start', 'time')}
+        ${field('Shift end', key+'.end', 'time')}
+      </div>
+      ${field('Pre-OT: min. minutes before start', key+'.minPre', 'number', 'min="0" step="5"')}
+      ${field('After-OT: min. minutes after end', key+'.minPost', 'number', 'min="0" step="5"')}
+      ${field('No OT if Out Time is before', key+'.cutoff', 'time')}
+    </div>`;
+  grid.innerHTML =
+    dayBlock('weekday','Monday – Friday','text-indigo-700') +
+    dayBlock('saturday','Saturday','text-sky-700') +
+    `<div class="rounded-lg border border-slate-200 p-3 space-y-3">
+      <h3 class="font-semibold text-sm text-slate-700">General</h3>
+      <div>
+        <label class="flex items-center gap-2 text-xs text-slate-700">
+          <input type="checkbox" data-s="lateCancel"> Cancel After-OT on late arrival</label>
+        <label class="block text-xs text-slate-600 mt-1">Late if In Time is after
+          <input class="set-input mt-0.5" data-s="lateAfter" type="time"></label>
+      </div>
+      <label class="block text-xs text-slate-600">Round OT down to
+        <select class="set-input mt-0.5" data-s="round">
+          <option value="0">No rounding (exact minutes)</option>
+          <option value="15">15 minutes</option>
+          <option value="30">30 minutes</option>
+          <option value="60">Whole hours</option>
+        </select></label>
+      <p class="text-xs text-slate-500">Sundays and ticked Mercantile holidays always count every hour worked as Holiday OT.</p>
+    </div>`;
+  syncSettingsInputs();
+}
+function getPath(o, p){ return p.split('.').reduce((a,k)=>a[k], o); }
+function setPath(o, p, v){ const ks = p.split('.'); const last = ks.pop(); ks.reduce((a,k)=>a[k], o)[last] = v; }
+function syncSettingsInputs(){
+  document.querySelectorAll('[data-s]').forEach(el=>{
+    const v = getPath(SETTINGS, el.dataset.s);
+    if(el.type === 'checkbox') el.checked = !!v; else el.value = v;
+  });
+}
+document.getElementById('settingsGrid').addEventListener('input', e=>{
+  const el = e.target; const p = el.dataset.s; if(!p) return;
+  let v;
+  if(el.type === 'checkbox') v = el.checked;
+  else if(el.type === 'number'){ v = parseInt(el.value, 10); if(isNaN(v) || v < 0) return; }
+  else if(el.type === 'time'){ if(!el.value) return; v = el.value; }
+  else if(el.tagName === 'SELECT') v = parseInt(el.value, 10) || 0;
+  else v = el.value;
+  setPath(SETTINGS, p, v);
+  saveSettings();
+  renderTable();
+});
+document.getElementById('resetSettings').onclick = ()=>{
+  SETTINGS = cloneDefaults(); saveSettings(); syncSettingsInputs(); renderTable();
+};
+
+/* ============================ HOLIDAY LIST UI ============================ */
+const holEl = document.getElementById('holidayList');
+(function(){ let t; try{ t = localStorage.getItem(HOL_KEY); }catch(e){} holEl.value = t != null ? t : DEFAULT_HOLIDAYS; })();
+document.getElementById('saveHolidays').onclick = ()=>{
+  try{ localStorage.setItem(HOL_KEY, holEl.value); }catch(e){}
+  rows.forEach(autoHoliday); renderTable();
+};
+document.getElementById('resetHolidays').onclick = ()=>{
+  holEl.value = DEFAULT_HOLIDAYS;
+  try{ localStorage.removeItem(HOL_KEY); }catch(e){}
+};
+
+/* ============================ PDF EXPORT ============================ */
+function exportPDF(){
+  if(!rows.length){ alert('Add or scan some rows first.'); return; }
+  if(!(window.jspdf && window.jspdf.jsPDF)){
+    alert('The PDF library could not be loaded. Check your internet connection and reload the page.'); return;
+  }
+  const doc = new window.jspdf.jsPDF({ unit:'pt', format:'a4' });
+  const W = doc.internal.pageSize.getWidth(), M = 36;
+  const t = totals();
+
+  doc.setFont('helvetica','bold'); doc.setFontSize(18); doc.setTextColor(30,27,75);
+  doc.text('Overtime (OT) Report', M, 48);
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(90);
+  let y = 64;
+  const name = (document.getElementById('reportName').value || '').trim();
+  const dates = rows.map(r=>r.date).filter(d=>dayOf(d)!=null).sort();
+  if(name){ doc.text('Employee / note: ' + name, M, y); y += 13; }
+  doc.text('Period: ' + (dates.length ? dates[0] + ' to ' + dates[dates.length-1] : '-'), M, y); y += 13;
+  doc.text('Generated: ' + new Date().toLocaleString(), M, y); y += 14;
+
+  // Rules box
+  doc.setFontSize(8);
+  const wrapped = [];
+  rulesLines().forEach(l=> doc.splitTextToSize(l, W - 2*M - 16).forEach((w,i)=> wrapped.push((i? '   ' : '- ') + w)));
+  const boxH = (wrapped.length + 1) * 10.5 + 10;
+  doc.setDrawColor(199,210,254); doc.setFillColor(245,247,255);
+  doc.roundedRect(M, y, W - 2*M, boxH, 4, 4, 'FD');
+  doc.setFont('helvetica','bold'); doc.setTextColor(55,48,163);
+  doc.text('OT rules used', M + 8, y + 12);
+  doc.setFont('helvetica','normal'); doc.setTextColor(60);
+  wrapped.forEach((l,i)=> doc.text(l, M + 8, y + 23 + i*10.5));
+  y += boxH + 12;
+
+  const meta = [];
+  const body = rows.map((r,i)=>{
+    const c = calcRow(r), d = dayOf(r.date);
+    meta.push({ hol: r.holiday || d === 0, valid: c.valid });
+    const f = v => c.valid ? (v > 0 ? fmtHM(v) : '-') : '';
+    return [ i+1, r.date || '', d==null ? '' : DAY_NAMES[d].slice(0,3), (r.holiday || d===0) ? 'Yes' : '',
+      r.timeIn || '', r.timeOut || '', f(c.pre), f(c.after), f(c.holiday), f(c.total), c.note ];
+  });
+  doc.autoTable({
+    startY: y,
+    head: [['#','Date','Day','Hol.','In','Out','Pre-OT','After-OT','Hol. OT','Total OT','Note']],
+    body,
+    foot: [['','TOTAL','','','','', fmtHM(t.pre), fmtHM(t.after), fmtHM(t.hol), fmtHM(t.grand), '']],
+    showFoot: 'lastPage',
+    theme: 'grid',
+    margin: { left: M, right: M },
+    styles: { fontSize: 7.5, cellPadding: 2.5, valign:'middle', lineColor:[210,214,224], lineWidth:0.4 },
+    headStyles: { fillColor:[67,56,202], textColor:255, halign:'center' },
+    footStyles: { fillColor:[238,242,255], textColor:[30,27,75], fontStyle:'bold', halign:'center' },
+    columnStyles: {
+      0:{cellWidth:18, halign:'center'}, 1:{cellWidth:52}, 2:{cellWidth:26, halign:'center'}, 3:{cellWidth:26, halign:'center'},
+      4:{cellWidth:46, halign:'center'}, 5:{cellWidth:46, halign:'center'}, 6:{cellWidth:36, halign:'center'},
+      7:{cellWidth:40, halign:'center'}, 8:{cellWidth:36, halign:'center'}, 9:{cellWidth:40, halign:'center', fontStyle:'bold'},
+      10:{cellWidth:'auto', fontSize:6.5, textColor:[100,116,139]}
+    },
+    didParseCell: d => {
+      if(d.section === 'body' && meta[d.row.index] && meta[d.row.index].hol) d.cell.styles.fillColor = [255,247,237];
+    }
+  });
+
+  let y2 = doc.lastAutoTable.finalY + 16;
+  doc.autoTable({
+    startY: y2,
+    head: [['Summary','h:mm','Decimal hours']],
+    body: [
+      ['Total normal working hours', fmtHM(t.normal), (t.normal/60).toFixed(2)],
+      ['Total Pre-OT hours', fmtHM(t.pre), (t.pre/60).toFixed(2)],
+      ['Total After-OT hours', fmtHM(t.after), (t.after/60).toFixed(2)],
+      ['Total Holiday OT hours', fmtHM(t.hol), (t.hol/60).toFixed(2)]
+    ],
+    foot: [['GRAND TOTAL OT', fmtHM(t.grand), (t.grand/60).toFixed(2)]],
+    showFoot: 'lastPage',
+    theme: 'grid',
+    tableWidth: 320,
+    margin: { left: M, right: M },
+    styles: { fontSize: 9, cellPadding: 4, lineColor:[210,214,224], lineWidth:0.4 },
+    headStyles: { fillColor:[67,56,202], textColor:255 },
+    footStyles: { fillColor:[67,56,202], textColor:255, fontStyle:'bold' },
+    columnStyles: { 1:{halign:'right'}, 2:{halign:'right'} }
+  });
+
+  const pages = doc.internal.getNumberOfPages();
+  for(let p=1; p<=pages; p++){
+    doc.setPage(p);
+    doc.setFontSize(8); doc.setTextColor(130); doc.setFont('helvetica','normal');
+    const H = doc.internal.pageSize.getHeight();
+    doc.text('Page ' + p + ' of ' + pages, W - M, H - 18, { align:'right' });
+    doc.text('Calculated from the entered times - please verify against the original timesheet.', M, H - 18);
+  }
+  const tag = dates.length ? dates[0].slice(0,7) : 'report';
+  doc.save('ot-report-' + tag + '.pdf');
+}
+document.getElementById('pdfBtn').onclick = exportPDF;
+document.getElementById('pdfBtn2').onclick = exportPDF;
+
+/* ============================ IMAGE + OCR ============================ */
+let srcImg = null, angle = 0, lastScan = null;
+const preview = document.getElementById('previewCanvas');
+const msg = document.getElementById('ocrMsg');
+
+// Draw the source image rotated by `ang` (+ a small deskew angle) onto a white canvas, scaled to ~maxW wide.
+function buildCanvas(ang, skewDeg, maxW){
+  const w = srcImg.naturalWidth, h = srcImg.naturalHeight;
+  const swap = ang % 180 !== 0;
+  const cw = swap ? h : w, ch = swap ? w : h;
+  const scale = Math.min(maxW/cw, 2.5);
+  const c = document.createElement('canvas');
+  c.width = Math.round(cw*scale); c.height = Math.round(ch*scale);
+  const ctx = c.getContext('2d', { willReadFrequently:true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0,0,c.width,c.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate(c.width/2, c.height/2);
+  ctx.rotate((ang + (skewDeg||0)) * Math.PI/180);
+  ctx.scale(scale, scale);
+  ctx.drawImage(srcImg, -w/2, -h/2);
+  return c;
+}
+function renderPreview(){
+  lastScan = null;
+  const c = buildCanvas(angle, 0, 1200);
+  preview.width = c.width; preview.height = c.height;
+  preview.getContext('2d').drawImage(c,0,0);
+}
+function drawOverlay(){
+  if(!lastScan) return;
+  const { canvas, boxes } = lastScan;
+  const s = Math.min(1, 1500/canvas.width);
+  preview.width = Math.round(canvas.width*s); preview.height = Math.round(canvas.height*s);
+  const ctx = preview.getContext('2d');
+  ctx.drawImage(canvas, 0, 0, preview.width, preview.height);
+  ctx.lineWidth = 2;
+  boxes.forEach(b=>{
+    ctx.strokeStyle = b.state === 'ok' ? '#16a34a' : b.state === 'low' ? '#f59e0b' : '#dc2626';
+    ctx.strokeRect(b.x0*s, b.y0*s, (b.x1-b.x0)*s, (b.y1-b.y0)*s);
+  });
+}
+
+/* ---- image helpers ---- */
+function toGray(canvas){
+  const W = canvas.width, H = canvas.height;
+  const d = canvas.getContext('2d').getImageData(0,0,W,H).data;
+  const g = new Uint8ClampedArray(W*H);
+  for(let i=0,p=0;p<W*H;i+=4,p++) g[p] = (d[i]*299 + d[i+1]*587 + d[i+2]*114)/1000;
+  return { g, W, H };
+}
+// Adaptive (local-mean) threshold using an integral image -> 1 = ink. Copes with shadows and uneven light.
+function adaptiveBin(g, W, H, r, k){
+  const S = W+1, integ = new Float64Array(S*(H+1));
+  for(let y=0;y<H;y++){
+    let rs = 0;
+    for(let x=0;x<W;x++){ rs += g[y*W+x]; integ[(y+1)*S+x+1] = integ[y*S+x+1] + rs; }
+  }
+  const bin = new Uint8Array(W*H);
+  for(let y=0;y<H;y++){
+    const y0=Math.max(0,y-r), y1=Math.min(H,y+r+1);
+    for(let x=0;x<W;x++){
+      const x0=Math.max(0,x-r), x1=Math.min(W,x+r+1);
+      const sum = integ[y1*S+x1]-integ[y0*S+x1]-integ[y1*S+x0]+integ[y0*S+x0];
+      bin[y*W+x] = g[y*W+x] < (sum/((x1-x0)*(y1-y0)))*k ? 1 : 0;
+    }
+  }
+  return bin;
+}
+
+// Skew in degrees: the angle phi such that shearing y' = y - x*tan(phi) makes the table lines sharpest.
+function estimateSkew(canvas){
+  const sw = 1000, s = sw/canvas.width;
+  const sc = document.createElement('canvas');
+  sc.width = sw; sc.height = Math.max(50, Math.round(canvas.height*s));
+  sc.getContext('2d').drawImage(canvas, 0, 0, sc.width, sc.height);
+  const { g, W, H } = toGray(sc);
+  const bin = adaptiveBin(g, W, H, 14, 0.86);
+  const xs = [], ys = [];
+  for(let p=0;p<W*H;p++) if(bin[p]){ xs.push(p % W); ys.push((p / W) | 0); }
+  const nb = H + 2*W + 10;
+  const score = deg => {
+    const t = Math.tan(deg*Math.PI/180), hist = new Float64Array(nb);
+    for(let i=0;i<xs.length;i++) hist[Math.round(ys[i] - xs[i]*t) + W]++;
+    let s2 = 0; for(let i=0;i<nb;i++) s2 += hist[i]*hist[i];
+    return s2;
+  };
+  let best = 0, bs = -1;
+  for(let d=-8; d<=8.001; d+=0.25){ const v = score(d); if(v > bs){ bs = v; best = d; } }
+  const c0 = best;
+  for(let d=c0-0.25; d<=c0+0.2501; d+=0.05){ const v = score(d); if(v > bs){ bs = v; best = d; } }
+  return best;
+}
+
+function smooth1(profile, win){
+  const n = profile.length, out = new Float32Array(n);
+  for(let i=0;i<n;i++){
+    let s = 0;
+    for(let j=Math.max(0,i-win); j<=Math.min(n-1,i+win); j++) s += profile[j];
+    out[i] = s;
+  }
+  return out;
+}
+function findLines(profile, frac, win){
+  const sm = smooth1(profile, win);
+  let max = 0; for(let i=0;i<sm.length;i++) if(sm[i] > max) max = sm[i];
+  if(max <= 0) return [];
+  const thr = max*frac, lines = [], n = sm.length;
+  let i = 0;
+  while(i < n){
+    if(sm[i] >= thr){
+      let j = i; while(j+1 < n && sm[j+1] >= thr) j++;
+      let sw = 0, sp = 0;
+      for(let k=Math.max(0,i-win); k<=Math.min(n-1,j+win); k++){ sw += profile[k]; sp += profile[k]*k; }
+      lines.push({ pos: sw ? sp/sw : (i+j)/2, strength: sw });
+      i = j+1;
+    } else i++;
+  }
+  // keep lines of similar strength to the typical (75th percentile) grid line
+  if(!lines.length) return [];
+  const st = lines.map(l=>l.strength).sort((a,b)=>a-b);
+  const ref = st[Math.floor(st.length*0.75)];
+  return lines.filter(l=>l.strength >= ref*0.5);
+}
+function dropClose(lines, minGap){
+  const out = [];
+  lines.sort((a,b)=>a.pos-b.pos).forEach(l=>{
+    const last = out[out.length-1];
+    if(last && l.pos - last.pos < minGap){ if(l.strength > last.strength) out[out.length-1] = l; }
+    else out.push(l);
+  });
+  return out;
+}
+
+// Thin dark lines: a pixel is "line" when it is clearly darker than the paper 5-10 px to both sides of it.
+// This is brightness independent and still picks up faint 1-2 px printed rules.
+function lineMasks(g, W, H){
+  const hm = new Uint8Array(W*H), vm = new Uint8Array(W*H);
+  const THR = 0.10, a = 1, b0 = 5, b1 = 10;
+  const ps = new Float64Array(W+1);
+  for(let y=0;y<H;y++){
+    const o = y*W; ps[0] = 0;
+    for(let x=0;x<W;x++) ps[x+1] = ps[x] + g[o+x];
+    for(let x=b1;x<W-b1;x++){
+      const c = (ps[x+a+1]-ps[x-a])/(2*a+1);
+      const l = (ps[x-b0+1]-ps[x-b1])/(b1-b0+1), r = (ps[x+b1+1]-ps[x+b0])/(b1-b0+1), bg = (l+r)/2;
+      if(bg > 40 && (bg-c)/bg > THR) vm[o+x] = 1;
+    }
+  }
+  const pc = new Float64Array(H+1);
+  for(let x=0;x<W;x++){
+    pc[0] = 0;
+    for(let y=0;y<H;y++) pc[y+1] = pc[y] + g[y*W+x];
+    for(let y=b1;y<H-b1;y++){
+      const c = (pc[y+a+1]-pc[y-a])/(2*a+1);
+      const t = (pc[y-b0+1]-pc[y-b1])/(b1-b0+1), bt = (pc[y+b1+1]-pc[y+b0])/(b1-b0+1), bg = (t+bt)/2;
+      if(bg > 40 && (bg-c)/bg > THR) hm[y*W+x] = 1;
+    }
+  }
+  return { hm, vm };
+}
+// keep the longest run of evenly spaced lines (table rows); stray page edges / shadows are dropped
+function regularLines(lines){
+  const L = lines.slice().sort((a,b)=>a.pos-b.pos);
+  if(L.length < 5) return L;
+  const diffs = []; for(let i=1;i<L.length;i++) diffs.push(L[i].pos - L[i-1].pos);
+  const m = diffs.slice().sort((p,q)=>p-q)[Math.floor(diffs.length/2)];
+  let best = [0,0], start = 0;
+  for(let i=1;i<=L.length;i++){
+    if(i === L.length || Math.abs((L[i].pos - L[i-1].pos) - m) > 0.3*m){
+      if(i-1-start > best[1]-best[0]) best = [start, i-1];
+      start = i;
+    }
+  }
+  let lo = best[0], hi = best[1];
+  if(lo > 0 && L[lo].pos - L[lo-1].pos <= 1.8*m) lo--;                // e.g. a taller header row
+  if(hi < L.length-1 && L[hi+1].pos - L[hi].pos <= 1.8*m) hi++;
+  return L.slice(lo, hi+1);
+}
+
+// keep only long runs of "line" pixels, bridging small gaps (where other lines cross)
+function runMask(src, W, H, horizontal, minLen, gap){
+  const out = new Uint8Array(W*H), nA = horizontal ? H : W, nB = horizontal ? W : H;
+  for(let a=0;a<nA;a++){
+    let s0 = -1, last = -1;
+    const close = ()=>{ if(last-s0+1 >= minLen) for(let k=s0;k<=last;k++) out[horizontal ? a*W+k : k*W+a] = 1; };
+    for(let b=0;b<nB;b++){
+      if(src[horizontal ? a*W+b : b*W+a]){ if(s0<0) s0 = b; last = b; }
+      else if(s0>=0 && b-last>gap){ close(); s0 = -1; }
+    }
+    if(s0>=0) close();
+  }
+  return out;
+}
+// Connected strokes in a mask, each with a straight-line fit v = a + b*t (t along the line). Tilt-proof.
+function lineComponents(mask, W, H, horizontal, minLen){
+  const seen = new Uint8Array(W*H), stack = new Int32Array(W*H), out = [];
+  for(let i=0;i<W*H;i++){
+    if(!mask[i] || seen[i]) continue;
+    let sp = 0; stack[sp++] = i; seen[i] = 1;
+    let n=0, st=0, sv=0, stt=0, stv=0, mnT=1e9, mxT=-1, mnV=1e9, mxV=-1;
+    while(sp){
+      const p = stack[--sp], x = p % W, y = (p / W) | 0, t = horizontal ? x : y, v = horizontal ? y : x;
+      n++; st += t; sv += v; stt += t*t; stv += t*v;
+      if(t<mnT) mnT = t; if(t>mxT) mxT = t; if(v<mnV) mnV = v; if(v>mxV) mxV = v;
+      for(let dy=-1;dy<=1;dy++){
+        const ny = y+dy; if(ny<0 || ny>=H) continue;
+        for(let dx=-1;dx<=1;dx++){
+          const nx = x+dx; if(nx<0 || nx>=W) continue;
+          const q = ny*W+nx; if(mask[q] && !seen[q]){ seen[q] = 1; stack[sp++] = q; }
+        }
+      }
+    }
+    if(mxT - mnT < minLen) continue;
+    const den = n*stt - st*st; if(Math.abs(den) < 1e-6) continue;
+    const b = (n*stv - st*sv)/den, a = (sv - b*st)/n;
+    out.push({ n, len: mxT-mnT, thick: mxV-mnV, mnT, mxT, a, b });
+  }
+  return out;
+}
+const medianOf = arr => arr.slice().sort((p,q)=>p-q)[Math.floor(arr.length/2)];
+
+// Find the table's ruled lines. Returns { g, W, H, rows:[y..], cols:[x..], rowFits, colFits, pitch } or null.
+function detectGrid(canvas){
+  const { g, W, H } = toGray(canvas);
+  const lm = lineMasks(g, W, H);
+  const gap = 8, minH = Math.round(W*0.04), minV = Math.max(60, Math.round(H*0.05));
+  const hmask = runMask(lm.hm, W, H, true, minH, gap), vmask = runMask(lm.vm, W, H, false, minV, gap);
+  const hc = lineComponents(hmask, W, H, true, minH);
+  if(!hc.length) return null;
+  const maxLen = Math.max(...hc.map(c=>c.len));
+  let rc = hc.filter(c=> c.len >= 0.5*maxLen && c.thick <= 0.08*c.len + 14);
+  if(rc.length < 4) return null;
+  const tm = medianOf(rc.map(c=>(c.mnT+c.mxT)/2));
+  rc.forEach(c=>{ c.pos = c.a + c.b*tm; c.strength = c.len; });
+  rc = regularLines(dropClose(rc, 10));
+  if(rc.length < 4) return null;
+  const xL = medianOf(rc.map(c=>c.mnT)), xR = medianOf(rc.map(c=>c.mxT));
+  const rows = rc.map(c=>c.pos), span = rows[rows.length-1] - rows[0];
+  const ym = (rows[0] + rows[rows.length-1])/2;
+  const vc = lineComponents(vmask, W, H, false, Math.max(40, span*0.5));
+  let cc = vc.filter(c=> c.len >= 0.6*span && c.thick <= 0.08*c.len + 14);
+  cc.forEach(c=>{ c.pos = c.a + c.b*ym; c.strength = c.len; });
+  cc = dropClose(cc.filter(c=> c.pos >= xL-15 && c.pos <= xR+15), 25);
+  if(cc.length < 3) return null;
+  const diffs = []; for(let i=1;i<rows.length;i++) diffs.push(rows[i]-rows[i-1]);
+  const pitch = medianOf(diffs) || 20;
+  return { g, W, H, rows, cols: cc.map(c=>c.pos), rowFits: rc.map(c=>({a:c.a,b:c.b})), colFits: cc.map(c=>({a:c.a,b:c.b})), pitch };
+}
+
+/* ---- cell extraction ---- */
+function cellBox(grid, r, c, insX){
+  const y0 = grid.rows[r], y1 = grid.rows[r+1], x0 = grid.cols[c], x1 = grid.cols[c+1];
+  const insY = Math.max(4, Math.round((y1-y0)*0.1));
+  insX = insX == null ? 3 : insX;
+  return [Math.round(x0+insX), Math.round(y0+insY), Math.round(x1-insX), Math.round(y1-insY)];
+}
+// mode 'bin' = clean black-on-white, 'gray' = contrast-stretched grayscale. Returns null for an empty cell.
+function cellCanvas(grid, box, mode, targetH){
+  const [x0,y0,x1,y1] = box, w = x1-x0, h = y1-y0;
+  if(w < 10 || h < 10) return null;
+  const px = new Uint8ClampedArray(w*h), hist = new Uint32Array(256);
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+    const v = grid.g[(y0+y)*grid.W + x0 + x]; px[y*w+x] = v; hist[v]++;
+  }
+  const n = w*h; let acc = 0, lo = 0, hi = 255;
+  for(let i=0;i<256;i++){ acc += hist[i]; if(acc >= n*0.01){ lo = i; break; } }
+  acc = 0; for(let i=255;i>=0;i--){ acc += hist[i]; if(acc >= n*0.25){ hi = i; break; } }
+  if(hi - lo < 45) return null;                         // no contrast -> empty cell
+  const out = new Uint8ClampedArray(w*h);
+  // Otsu on the contrast-stretched cell
+  const h2 = new Uint32Array(256);
+  for(let i=0;i<n;i++){ let v = (px[i]-lo)/(hi-lo)*255; v = v<0?0:v>255?255:v; px[i] = v; h2[v|0]++; }
+  let sum = 0; for(let i=0;i<256;i++) sum += i*h2[i];
+  let wB = 0, sB = 0, bestV = -1, th = 128;
+  for(let i=0;i<256;i++){
+    wB += h2[i]; if(!wB) continue; const wF = n - wB; if(!wF) break;
+    sB += i*h2[i]; const mB = sB/wB, mF = (sum-sB)/wF, v = wB*wF*(mB-mF)*(mB-mF);
+    if(v > bestV){ bestV = v; th = i; }
+  }
+  const ink = new Uint8Array(n); let cnt = 0;
+  for(let i=0;i<n;i++) if(px[i] <= th){ ink[i] = 1; cnt++; }
+  if(cnt < n*0.012) return null;
+  // remove what is left of the table lines (very long runs) without touching digit strokes
+  const kill = new Uint8Array(n);
+  for(let y=0;y<h;y++){
+    let s0 = -1;
+    for(let x=0;x<=w;x++){
+      const on = x<w && ink[y*w+x];
+      if(on && s0<0) s0 = x;
+      if(!on && s0>=0){ if(x-s0 > w*0.8) for(let k=s0;k<x;k++) kill[y*w+k] = 1; s0 = -1; }
+    }
+  }
+  for(let x=0;x<w;x++){
+    let s0 = -1;
+    for(let y=0;y<=h;y++){
+      const on = y<h && ink[y*w+x];
+      if(on && s0<0) s0 = y;
+      if(!on && s0>=0){ if(y-s0 > h*0.8) for(let k=s0;k<y;k++) kill[k*w+x] = 1; s0 = -1; }
+    }
+  }
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+    const i = y*w+x, edge = y<2 || y>=h-2;
+    if(kill[i] || edge) out[i] = 255;
+    else if(mode === 'bin') out[i] = ink[i] ? 0 : 255;
+    else { const v = px[i]; out[i] = v<0?0:v>255?255:v; }
+  }
+  const small = document.createElement('canvas'); small.width = w; small.height = h;
+  const sctx = small.getContext('2d'), id = sctx.createImageData(w,h);
+  for(let i=0;i<n;i++){ id.data[i*4] = id.data[i*4+1] = id.data[i*4+2] = out[i]; id.data[i*4+3] = 255; }
+  sctx.putImageData(id,0,0);
+  const sc = targetH/h, tw = Math.round(w*sc), pad = 16;
+  const cv = document.createElement('canvas'); cv.width = tw + 2*pad; cv.height = targetH + 2*pad;
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.imageSmoothingQuality = 'high'; ctx.drawImage(small, pad, pad, tw, targetH);
+  return cv;
+}
+
+/* ---- validation / repair of cell text ---- */
+const digitsOf = s => (s||'').replace(/\D/g,'');
+const cleanTxt = (t, kind) => (t||'').replace(kind === 'time' ? /[^0-9:]/g : /[^0-9:\-]/g,'');
+const validDate = t => /^\d{4}-\d{2}-\d{2}$/.test(t) && dayOf(t) !== null;
+const validTime = t => /^\d{1,2}:\d{2}:\d{2}$/.test(t) && parseTime(t) != null;
+function repairDateTxt(t){
+  const d = digitsOf(t);
+  if(d.length === 8){ const r = d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6); return validDate(r) ? r : null; }
+  return null;
+}
+function repairTimeTxt(t){
+  const tail = t.match(/(\d{1,2}):(\d{2}):(\d{2})$/);          // e.g. "106:57:00" -> a stray digit in front
+  if(tail && /^\d{3,}:/.test(t)){ const r0 = tail[0].length < 8 && tail[1].length === 1 ? '0' + tail[0] : tail[0]; if(validTime(r0)) return r0; }
+  const d = digitsOf(t); let r = null;
+  if(d.length === 6) r = d.slice(0,2)+':'+d.slice(2,4)+':'+d.slice(4);
+  else if(d.length === 5) r = d.slice(0,1)+':'+d.slice(1,3)+':'+d.slice(3);
+  else if(d.length === 4) r = d.slice(0,2)+':'+d.slice(2)+':00';
+  return r && validTime(r) ? r : null;
+}
+
+// Read one cell: at least two independent reads (different preprocessing); more if they disagree.
+async function readCell(sch, grid, r, c, kind){
+  const box = cellBox(grid, r, c);
+  const plans = [['bin',64,3],['gray',56,3],['bin',88,7],['gray',76,7]];
+  const valid = kind === 'date' ? validDate : validTime;
+  const repair = kind === 'date' ? repairDateTxt : repairTimeTxt;
+  const seen = [];
+  for(let i=0;i<plans.length;i++){
+    const cv = cellCanvas(grid, cellBox(grid, r, c, plans[i][2]), plans[i][0], plans[i][1]);
+    if(!cv) return { text:'', conf:0, empty:true, box, lc:false, alt:[] };
+    const { data } = await sch.addJob('recognize', cv);
+    let t = cleanTxt(data.text, kind), conf = data.confidence || 0, ok = valid(t), rep = false;
+    if(!ok){ const rr = repair(t); if(rr){ t = rr; ok = true; rep = true; conf = Math.min(conf, 55); } }
+    seen.push({ t, conf, ok, rep });
+    if(i >= 1){
+      const counts = {}; seen.filter(s=>s.ok).forEach(s=>counts[s.t] = (counts[s.t]||0)+1);
+      if(Object.values(counts).some(n=>n>=2)) break;
+    }
+  }
+  const good = seen.filter(s=>s.ok);
+  if(!good.length){
+    const b = seen.slice().sort((a,b)=>b.conf-a.conf)[0];
+    return { text:b.t, conf:b.conf, box, lc:true, bad:true, alt:[] };
+  }
+  const tally = {};
+  good.forEach(s=>{ const o = tally[s.t] || (tally[s.t] = { n:0, conf:0, rep:true }); o.n++; o.conf = Math.max(o.conf, s.conf); if(!s.rep) o.rep = false; });
+  const vals = Object.keys(tally).sort((a,b)=> (tally[b].n*100 + tally[b].conf) - (tally[a].n*100 + tally[a].conf));
+  const top = vals[0], o = tally[top];
+  const agree = o.n >= 2;
+  const conf = agree ? Math.max(o.conf, 90) : o.conf;
+  const lc = !agree || vals.length > 1 || conf < 80;
+  return { text: top, conf, box, lc, alt: vals.slice(1) };
+}
+
+// Cheap single read used to work out which column is which.
+async function quickCell(sch, grid, r, c){
+  const cv = cellCanvas(grid, cellBox(grid, r, c), 'bin', 64);
+  if(!cv) return '';
+  const { data } = await sch.addJob('recognize', cv);
+  return cleanTxt(data.text, 'any');
+}
+async function classifyColumns(sch, grid){
+  const nR = grid.rows.length - 1, nC = grid.cols.length - 1;
+  const body = []; for(let r=1;r<nR;r++) body.push(r);
+  const usable = body.length > 8 ? body.slice(0,-1) : body;
+  const k = Math.min(6, usable.length), picks = [];
+  for(let i=0;i<k;i++) picks.push(usable[Math.round(i*(usable.length-1)/Math.max(1,k-1))]);
+  const hits = Array.from({length:nC}, ()=>({ date:0, sec:0 }));
+  const jobs = [];
+  picks.forEach(r=>{ for(let c=0;c<nC;c++) jobs.push(quickCell(sch, grid, r, c).then(t=>{
+    const d = digitsOf(t);
+    if(d.length === 8 && /^20\d{2}/.test(d)) hits[c].date++;
+    else if(d.length === 6 || (d.length === 5 && t.split(':').length === 3)) hits[c].sec++;
+  })); });
+  await Promise.all(jobs);
+  const need = Math.max(2, Math.ceil(k/2));
+  let dateCol = -1, dbest = 0;
+  hits.forEach((h,c)=>{ if(h.date > dbest){ dbest = h.date; dateCol = c; } });
+  if(dbest < need) dateCol = -1;
+  const secCols = []; hits.forEach((h,c)=>{ if(h.sec >= need) secCols.push(c); });
+  const inCol = secCols.length ? secCols[0] : -1, outCol = secCols.length > 1 ? secCols[1] : -1;
+  const score = (dateCol>=0 ? hits[dateCol].date : 0) + (inCol>=0 ? hits[inCol].sec : 0) + (outCol>=0 ? hits[outCol].sec : 0);
+  return { dateCol, inCol, outCol, score, hits };
+}
+
+/* ---- post-processing using what we know about timesheets ---- */
+const dayNum = s => { const [y,m,d] = s.split('-').map(Number); return Date.UTC(y,m-1,d)/86400000; };
+function fixDates(list){
+  const pref = {};
+  list.forEach(r=>{ if(validDate(r.date)){ const p = r.date.slice(0,7); pref[p] = (pref[p]||0)+1; } });
+  const major = Object.keys(pref).sort((a,b)=>pref[b]-pref[a])[0];
+  let prev = null;
+  list.forEach(r=>{
+    if(validDate(r.date) && major && r.date.slice(0,7) !== major){
+      const alt = major + r.date.slice(7);
+      if(validDate(alt)){ r.alt.date = (r.alt.date||[]).concat(r.date); r.date = alt; r.lc.date = true; }
+    }
+    if(!validDate(r.date)){ r.date = ''; r.lc.date = true; }
+    if(r.date){
+      if(prev && dayNum(r.date) <= dayNum(prev)) r.lc.date = true;      // out of order
+      prev = r.date;
+    }
+  });
+  // a single unreadable date between two readable ones that are exactly two days apart
+  for(let i=1;i<list.length-1;i++){
+    const p = list[i-1].date, n = list[i+1].date;
+    const outOfOrder = list[i].date && p && n && (dayNum(list[i].date) <= dayNum(p) || dayNum(list[i].date) >= dayNum(n));
+    if(list[i].date && !outOfOrder) continue;
+    if(outOfOrder) list[i].alt.date = (list[i].alt.date||[]).concat(list[i].date);
+    if(p && n && dayNum(n) - dayNum(p) === 2){
+      const d = new Date((dayNum(p)+1)*86400000);
+      list[i].date = d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0');
+      list[i].lc.date = true;
+    }
+  }
+}
+function snapSeconds(list){
+  const all = [];
+  list.forEach(r=>['timeIn','timeOut'].forEach(f=>{ if(validTime(r[f])) all.push(r[f]); }));
+  if(all.length < 6 || all.filter(t=>/:00$/.test(t)).length / all.length < 0.85) return;
+  list.forEach(r=>['timeIn','timeOut'].forEach(f=>{
+    const t = r[f];
+    if(validTime(t) && !/:00$/.test(t)){
+      r.lc[f] = true;
+      if((r.cf[f]||0) < 92){ r.alt[f] = (r.alt[f]||[]).concat(t); r[f] = t.replace(/:\d{2}$/, ':00'); }
+    }
+  }));
+}
+
+// If almost every time is written with a 2-digit hour, a 1-digit hour means a digit was lost: pad it and flag it.
+function normalizeHours(list){
+  const all = [];
+  list.forEach(r=>['timeIn','timeOut'].forEach(f=>{ if(validTime(r[f])) all.push(r[f]); }));
+  if(all.length < 6 || all.filter(t=>/^\d{2}:/.test(t)).length / all.length < 0.85) return;
+  list.forEach(r=>['timeIn','timeOut'].forEach(f=>{
+    if(validTime(r[f]) && /^\d:/.test(r[f])){ r.alt[f] = (r.alt[f]||[]).concat(r[f]); r[f] = '0' + r[f]; r.lc[f] = true; }
+  }));
+}
+
+// A small picture of the three cells that were read (date | in | out) so each row can be checked at a glance.
+function makeSrcStrip(canvas, grid, boxes){
+  const parts = [];
+  ['date','timeIn','timeOut'].forEach(f=>{
+    const b = boxes[f]; if(!b) return;
+    const [x0,y0,x1,y1] = b, w = x1-x0, h = y1-y0; if(w < 8 || h < 8) return;
+    let l = w, rg = -1;
+    for(let x=0;x<w;x++) for(let y=0;y<h;y++){ if(grid.g[(y0+y)*grid.W + x0 + x] < 120){ if(x<l) l = x; if(x>rg) rg = x; break; } }
+    if(rg <= l){ l = 0; rg = w-1; }
+    l = Math.max(0, l-4); rg = Math.min(w-1, rg+4);
+    parts.push({ x: x0+l, y: y0, w: rg-l+1, h });
+  });
+  if(!parts.length) return '';
+  const H = 44, gap = 10, sc = H/parts[0].h;
+  const total = Math.round(parts.reduce((n,p)=> n + p.w*sc, 0) + gap*(parts.length-1));
+  const c = document.createElement('canvas'); c.width = total; c.height = H;
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0,0,total,H);
+  let x = 0;
+  parts.forEach(p=>{ const dw = Math.round(p.w*sc); ctx.drawImage(canvas, p.x, p.y, p.w, p.h, x, 0, dw, H); x += dw + gap; });
+  return c.toDataURL('image/jpeg', 0.7);
+}
+
+/* ---- table-aware scan ---- */
+let progressCb = ()=>{};
+function geoScore(a){
+  const c = buildCanvas(a, 0, 900), { g, W, H } = toGray(c);
+  const bin = adaptiveBin(g, W, H, 14, 0.86), minH = Math.round(W*0.04);
+  let tot = 0;
+  for(let y=0;y<H;y++){
+    let s = -1, last = -1;
+    for(let x=0;x<W;x++){
+      if(bin[y*W+x]){ if(s<0) s = x; last = x; }
+      else if(s>=0 && x-last>2){ if(last-s+1>=minH) tot += last-s+1; s = -1; }
+    }
+    if(s>=0 && last-s+1>=minH) tot += last-s+1;
+  }
+  return tot;
+}
+function orientationOrder(){
+  const g0 = geoScore(0), g90 = geoScore(90);
+  return g0 >= g90 ? [0,180,90,270] : [90,270,0,180];
+}
+/* ---- perspective correction: warp the table quad to an exact rectangle ---- */
+function fitLine(pts){
+  let use = pts, a = 0, b = 0;
+  for(let it=0; it<3; it++){
+    const n = use.length; if(n < 40) return null;
+    let st=0, sv=0, stt=0, stv=0;
+    for(const [t,v] of use){ st += t; sv += v; stt += t*t; stv += t*v; }
+    const den = n*stt - st*st; if(Math.abs(den) < 1e-6) return null;
+    b = (n*stv - st*sv)/den; a = (sv - b*st)/n;
+    if(it < 2){ const tol = it === 0 ? 6 : 3; use = pts.filter(([t,v])=>Math.abs(v-(a+b*t)) <= tol); }
+  }
+  return { a, b };
+}
+function collectLine(mask, W, H, horizontal, pos, band, from, to){
+  const pts = [];
+  const p0 = Math.max(0, Math.round(pos-band)), p1 = Math.min((horizontal?H:W)-1, Math.round(pos+band));
+  const f = Math.max(0, Math.round(from)), t = Math.min((horizontal?W:H)-1, Math.round(to));
+  for(let p=p0;p<=p1;p++) for(let q=f;q<=t;q++){
+    if(horizontal){ if(mask[p*W+q]) pts.push([q,p]); }    // [x, y]
+    else { if(mask[q*W+p]) pts.push([q,p]); }              // [y, x]
+  }
+  return pts;
+}
+function fitRefined(mask, W, H, horizontal, pos, band, from, to){
+  let l = fitLine(collectLine(mask, W, H, horizontal, pos, band, from, to));
+  if(!l) return null;
+  // second pass: re-collect around the fitted line over the full extent
+  const pts = [];
+  const len = horizontal ? W : H;
+  const f = Math.max(0, Math.round(from)), t = Math.min((horizontal?W:H)-1, Math.round(to));
+  for(let q=f;q<=t;q++){
+    const c = Math.round(l.a + l.b*q);
+    for(let d=-4; d<=4; d++){
+      const p = c + d; if(p<0 || p>=(horizontal?H:W)) continue;
+      if(horizontal ? mask[p*W+q] : mask[q*W+p]) pts.push([q,p]);
+    }
+  }
+  return fitLine(pts) || l;
+}
+function solveHomography(src, dst){          // maps dst (u,v) -> src (x,y)
+  const A = [], B = [];
+  for(let i=0;i<4;i++){
+    const [x,y] = src[i], [u,v] = dst[i];
+    A.push([u,v,1,0,0,0,-u*x,-v*x]); B.push(x);
+    A.push([0,0,0,u,v,1,-u*y,-v*y]); B.push(y);
+  }
+  const n = 8;
+  for(let c=0;c<n;c++){
+    let piv = c; for(let r=c+1;r<n;r++) if(Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+    if(Math.abs(A[piv][c]) < 1e-12) return null;
+    [A[c],A[piv]] = [A[piv],A[c]]; [B[c],B[piv]] = [B[piv],B[c]];
+    for(let r=c+1;r<n;r++){
+      const f = A[r][c]/A[c][c];
+      for(let k=c;k<n;k++) A[r][k] -= f*A[c][k];
+      B[r] -= f*B[c];
+    }
+  }
+  const h = new Array(n);
+  for(let r=n-1;r>=0;r--){ let s = B[r]; for(let k=r+1;k<n;k++) s -= A[r][k]*h[k]; h[r] = s/A[r][r]; }
+  return h;
+}
+function rectify(canvas, grid){
+  const { W, H, pitch } = grid;
+  const T = grid.rowFits[0], B = grid.rowFits[grid.rowFits.length-1];
+  const L = grid.colFits[0], R = grid.colFits[grid.colFits.length-1];
+  const hit = (hz, vt)=>{                    // intersect y = hz.a + hz.b x with x = vt.a + vt.b y
+    const y = (hz.a + hz.b*vt.a) / (1 - hz.b*vt.b);
+    return [vt.a + vt.b*y, y];
+  };
+  const TL = hit(T,L), TR = hit(T,R), BR = hit(B,R), BL = hit(B,L);
+  const dist = (p,q)=>Math.hypot(p[0]-q[0], p[1]-q[1]);
+  const Wt = Math.round((dist(TL,TR) + dist(BL,BR))/2), Ht = Math.round((dist(TL,BL) + dist(TR,BR))/2);
+  if(Wt < 300 || Ht < 100 || Wt > W*1.3 || Ht > H*1.3) return null;
+  const pad = 14, ext = Math.round(pitch*4), h = solveHomography([TL,TR,BR,BL], [[0,0],[Wt,0],[Wt,Ht],[0,Ht]]);
+  if(!h) return null;
+  const sd = canvas.getContext('2d').getImageData(0,0,W,H).data;
+  const oW = Wt + 2*pad, oH = Ht + 2*ext;
+  const out = document.createElement('canvas'); out.width = oW; out.height = oH;
+  const octx = out.getContext('2d', { willReadFrequently:true }), od = octx.createImageData(oW, oH);
+  for(let v=0; v<oH; v++){
+    for(let u=0; u<oW; u++){
+      const uu = u - pad, vv = v - ext, den = h[6]*uu + h[7]*vv + 1;
+      const x = (h[0]*uu + h[1]*vv + h[2])/den, y = (h[3]*uu + h[4]*vv + h[5])/den;
+      const o = (v*oW + u)*4;
+      if(x < 0 || y < 0 || x >= W-1 || y >= H-1){ od.data[o]=od.data[o+1]=od.data[o+2]=255; od.data[o+3]=255; continue; }
+      const x0 = x|0, y0 = y|0, fx = x-x0, fy = y-y0, i00 = (y0*W+x0)*4, i10 = i00+4, i01 = i00+W*4, i11 = i01+4;
+      for(let ch=0;ch<3;ch++){
+        od.data[o+ch] = sd[i00+ch]*(1-fx)*(1-fy) + sd[i10+ch]*fx*(1-fy) + sd[i01+ch]*(1-fx)*fy + sd[i11+ch]*fx*fy;
+      }
+      od.data[o+3] = 255;
+    }
+  }
+  octx.putImageData(od,0,0);
+  return out;
+}
+function prepareTrial(a){
+  const c0 = buildCanvas(a, 0, 1000), phi = estimateSkew(c0);
+  const canvas = buildCanvas(a, -phi, 2200), grid1 = detectGrid(canvas);
+  if(!grid1) return null;
+  let rect = null, grid2 = null;
+  try{ rect = rectify(canvas, grid1); if(rect) grid2 = detectGrid(rect); }catch(e){ console.warn('rectify failed', e); }
+  if(grid2 && grid2.rows.length >= grid1.rows.length - 1 && grid2.cols.length >= grid1.cols.length - 1)
+    return { angle:a, phi, canvas:rect, grid:grid2, rectified:true };
+  return { angle:a, phi, canvas, grid:grid1, rectified:false };
+}
+
+async function scanTable(){
+  const auto = document.getElementById('autoRotate').checked;
+  const nw = Math.min(4, Math.max(2, navigator.hardwareConcurrency || 2));
+  progressCb('Starting OCR engine...', 0.02);
+  const sch = Tesseract.createScheduler();
+  const params = { tessedit_char_whitelist:'0123456789:-', tessedit_pageseg_mode:'7', user_defined_dpi:'300' };
+  const workers = await Promise.all(Array.from({length:nw}, async()=>{
+    const w = await Tesseract.createWorker('eng', 1, {});
+    await w.setParameters(params); return w;
+  }));
+  workers.forEach(w=>sch.addWorker(w));
+  const labelWorker = await Tesseract.createWorker('eng', 1, {});
+  await labelWorker.setParameters({ tessedit_pageseg_mode:'7' });
+  try{
+    const cands = auto ? orientationOrder() : [angle];
+    let best = null;
+    for(let i=0;i<cands.length;i++){
+      progressCb('Finding the table (orientation '+cands[i]+'°)...', 0.05 + 0.05*i);
+      const trial = prepareTrial(cands[i]);
+      if(!trial) continue;
+      trial.cls = await classifyColumns(sch, trial.grid);
+      if(!best || trial.cls.score > best.cls.score) best = trial;
+      if(trial.cls.score >= 9 && trial.cls.dateCol >= 0 && trial.cls.inCol >= 0) break;
+    }
+    if(!best || best.cls.dateCol < 0 || best.cls.inCol < 0 || best.cls.score < 5) return null;
+
+    const { grid, cls } = best;
+    let inCol = cls.inCol, outCol = cls.outCol;
+    // use the header text to make sure "In" / "Out" are the right way round
+    if(outCol >= 0){
+      const lab = async c => {
+        const cv = cellCanvas(grid, cellBox(grid, 0, c), 'gray', 64); if(!cv) return '';
+        const { data } = await labelWorker.recognize(cv); return (data.text||'').toLowerCase();
+      };
+      const [a, b] = [await lab(inCol), await lab(outCol)];
+      if(/out/.test(a) && !/out/.test(b) && /\bin\b|^in|actual in/.test(b)){ [inCol, outCol] = [outCol, inCol]; }
+    }
+
+    const nR = grid.rows.length - 1;
+    let done = 0; const total = nR*(outCol >= 0 ? 3 : 2);
+    const tick = ()=>{ done++; progressCb('Reading dates and times ('+Math.min(done,total)+'/'+total+')...', 0.15 + 0.8*done/total); };
+    const rowsOut = await Promise.all(Array.from({length:nR}, async(_,r)=>{
+      const jobs = [ readCell(sch, grid, r, cls.dateCol, 'date').then(x=>{tick(); return x;}),
+                     readCell(sch, grid, r, inCol, 'time').then(x=>{tick(); return x;}) ];
+      if(outCol >= 0) jobs.push(readCell(sch, grid, r, outCol, 'time').then(x=>{tick(); return x;}));
+      const [d, i, o] = await Promise.all(jobs);
+      return { r, d, i, o: o || { text:'', conf:0, empty:true, lc:false, alt:[] } };
+    }));
+    // keep rows that look like data rows (a readable date, or both times readable)
+    const keep = rowsOut.filter(x=> (x.d.text && digitsOf(x.d.text).length >= 6) || (!x.i.bad && x.i.text && !x.o.bad && x.o.text));
+    const list = keep.map(x=>({
+      date: x.d.text, timeIn: x.i.text, timeOut: x.o.text,
+      lc: { date: !!x.d.lc, timeIn: !!x.i.lc, timeOut: !!x.o.lc && !x.o.empty },
+      cf: { date: x.d.conf, timeIn: x.i.conf, timeOut: x.o.conf },
+      alt: { date: x.d.alt.length ? x.d.alt : undefined, timeIn: x.i.alt.length ? x.i.alt : undefined, timeOut: x.o.alt.length ? x.o.alt : undefined },
+      bad: { date: !!x.d.bad, timeIn: !!x.i.bad, timeOut: !!x.o.bad },
+      box: { date: x.d.box, timeIn: x.i.box, timeOut: x.o.box }
+    }));
+    list.forEach(r=>{ r.alt = Object.fromEntries(Object.entries(r.alt).filter(([,v])=>v)); });
+    // a time that is not valid at all stays blank (flagged) instead of inventing something
+    list.forEach(r=>['timeIn','timeOut'].forEach(f=>{ if(r[f] && !validTime(r[f])){ r.alt[f] = [r[f]]; r[f] = ''; r.lc[f] = true; } }));
+    fixDates(list); normalizeHours(list); snapSeconds(list);
+    list.forEach(r=>{ r.src = makeSrcStrip(best.canvas, best.grid, r.box); });
+    const log = list.map((r,i)=> (i+1)+'. '+(r.date||'?')+' ('+Math.round(r.cf.date)+')  in '+(r.timeIn||'?')+' ('+Math.round(r.cf.timeIn)+')  out '+(r.timeOut||'?')+' ('+Math.round(r.cf.timeOut)+')' +
+      ((r.lc.date||r.lc.timeIn||r.lc.timeOut) ? '   <-- check' : '')).join('\n');
+    const boxes = [];
+    list.forEach(r=>['date','timeIn','timeOut'].forEach(f=>{
+      const b = r.box[f]; if(!b) return;
+      boxes.push({ x0:b[0], y0:b[1], x1:b[2], y1:b[3], state: r.bad[f] || !r[f] ? 'bad' : (r.lc[f] ? 'low' : 'ok') });
+    }));
+    angle = best.angle;
+    lastScan = { canvas: best.canvas, boxes };
+    return { rows: list, text: log, method:'table', skew: best.phi, rectified: best.rectified };
+  } finally {
+    await sch.terminate(); await labelWorker.terminate();
+  }
+}
+
+/* ---- fallback: whole-page text OCR (for sheets without ruled lines) ---- */
+function normDate(m, order){
+  let y,mo,d;
+  if(order==='ymd'){ y=+m[1]; mo=+m[2]; d=+m[3]; } else { d=+m[1]; mo=+m[2]; y=+m[3]; }
+  if(mo<1||mo>12||d<1||d>31) return null;
+  return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+function parseOcrText(text){
+  const fix = s => s
+    .replace(/[|\\[\]{}_~`'"“”]/g,' ')
+    .replace(/(?<=\d)[Oo](?=[\d:;.\-\/])|(?<=[:;.\-\/])[Oo](?=\d)/g,'0')
+    .replace(/(?<=\d)[lI](?=[\d:;.\-\/])|(?<=[:;.\-\/])[lI](?=\d)/g,'1');
+  const secRe = /(?<!\d)\d{1,2}\s?[:;.]\s?\d{2}\s?[:;.]\s?\d{2}(?!\d)/g;
+  const ampmRe = /(?<!\d)\d{1,2}\s?[:;.]\s?\d{2}\s?[AaPp]\.?[Mm]\.?(?![A-Za-z])/g;
+  const hmRe = /(?<!\d)\d{2}\s?[:;.]\s?\d{2}(?![\d:;.])/g;
+  const norm = t => t.replace(/\s+/g,'').replace(/[;.]/g,':').replace(/([AaPp])[Mm]$/,' $1M').toUpperCase();
+  const good = t => parseTime(t) != null;
+  const byDate = new Map();
+  text.split(/\r?\n/).forEach(raw=>{
+    let line = fix(raw), date = null;
+    let m = line.match(/(20\d{2})\s*[-\/.–—]\s*(\d{1,2})\s*[-\/.–—]\s*(\d{1,2})/);
+    if(m){ date = normDate(m,'ymd'); line = line.replace(m[0],' '); }
+    else {
+      m = line.match(/(\d{1,2})\s*[-\/.–—]\s*(\d{1,2})\s*[-\/.–—]\s*(20\d{2})/);
+      if(m){ date = normDate(m,'dmy'); line = line.replace(m[0],' '); }
+    }
+    if(!date) return;
+    let t = (line.match(secRe) || []).map(norm).filter(good);
+    if(t.length < 2 && t.length === 0){
+      t = (line.match(ampmRe) || []).concat(line.match(hmRe) || []).map(norm).filter(good);
+    }
+    const rec = { date, timeIn: t[0] || '', timeOut: t[1] || '' };
+    const old = byDate.get(date), score = r => (r.timeIn?1:0) + (r.timeOut?1:0);
+    if(!old || score(rec) > score(old)) byDate.set(date, rec);
+  });
+  return [...byDate.values()];
+}
+const pageScore = rows => rows.reduce((s,r)=> s + 1 + (r.timeIn?1:0) + (r.timeOut?1:0), 0);
+const quickScore = text => (text.match(/\d{4}\s?[-\/.]\s?\d{2}\s?[-\/.]\s?\d{2}/g)||[]).length*2 +
+                           (text.match(/\d{1,2}\s?[:;.]\s?\d{2}\s?[:;.]\s?\d{2}/g)||[]).length;
+function plainCanvas(clean, maxW){
+  const c = buildCanvas(angle, 0, maxW || 2000), ctx = c.getContext('2d');
+  const { g, W, H } = toGray(c);
+  const img = ctx.getImageData(0,0,W,H), d = img.data;
+  if(clean){
+    const bin = adaptiveBin(g, W, H, Math.max(15, Math.round(W/60)), 0.86);
+    for(let p=0,i=0;p<W*H;p++,i+=4){ const v = bin[p] ? 0 : 255; d[i]=d[i+1]=d[i+2]=v; d[i+3]=255; }
+  } else {
+    for(let p=0,i=0;p<W*H;p++,i+=4){ let v = (g[p]-128)*1.5 + 140; v = v<0?0:v>255?255:v; d[i]=d[i+1]=d[i+2]=v; }
+  }
+  ctx.putImageData(img,0,0);
+  return c;
+}
+async function scanPage(){
+  const auto = document.getElementById('autoRotate').checked;
+  progressCb('Starting OCR engine...', 0.02);
+  const worker = await Tesseract.createWorker('eng', 1, {});
+  const run = async(canvas, psm)=>{
+    await worker.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces:'1', tessedit_char_whitelist:'' });
+    return (await worker.recognize(canvas)).data.text;
+  };
+  try{
+    if(auto){
+      let bestA = angle, bestS = -1;
+      for(const a of [angle, (angle+90)%360, (angle+270)%360, (angle+180)%360]){
+        const prev = angle; angle = a;
+        progressCb('Finding orientation ('+a+'°)...', 0.1);
+        const sc = quickScore(await run(plainCanvas(false, 1400), '6'));
+        angle = prev; if(sc > bestS){ bestS = sc; bestA = a; } if(sc >= 20) break;
+      }
+      angle = bestA;
+    }
+    const merged = new Map(); let bestText = '', bestScore = -1;
+    const variants = [{clean:true,psm:'6'},{clean:false,psm:'6'},{clean:true,psm:'4'}];
+    for(let i=0;i<variants.length;i++){
+      progressCb('Reading text (pass '+(i+1)+'/3)...', 0.3 + 0.2*i);
+      const text = await run(plainCanvas(variants[i].clean, 2000), variants[i].psm);
+      const parsed = parseOcrText(text), sc = pageScore(parsed);
+      if(sc > bestScore){ bestScore = sc; bestText = text; }
+      parsed.forEach(r=>{
+        const old = merged.get(r.date), s = x => (x.timeIn?1:0) + (x.timeOut?1:0);
+        if(!old || s(r) > s(old)) merged.set(r.date, r);
+      });
+    }
+    return { rows:[...merged.values()], text:bestText, method:'page' };
+  } finally { await worker.terminate(); }
+}
+
+/* ---- UI wiring ---- */
+function loadFile(file){
+  if(!file || !file.type.startsWith('image/')) return;
+  const img = new Image();
+  img.onload = ()=>{
+    srcImg = img; angle = 0; renderPreview();
+    document.getElementById('previewWrap').classList.remove('hidden');
+    msg.textContent = 'Image loaded. Click "Scan date & times" (orientation, tilt and table lines are detected automatically).';
+    msg.className = 'text-sm mt-2 text-slate-600';
+  };
+  img.src = URL.createObjectURL(file);
+}
+const dz = document.getElementById('dropzone');
+document.getElementById('fileInput').onchange = e=>loadFile(e.target.files[0]);
+['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('drag');}));
+['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('drag');}));
+dz.addEventListener('drop', e=>{ e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+document.getElementById('rotL').onclick = ()=>{ if(srcImg){ angle=(angle+270)%360; renderPreview(); } };
+document.getElementById('rotR').onclick = ()=>{ if(srcImg){ angle=(angle+90)%360; renderPreview(); } };
+
+document.getElementById('scanBtn').onclick = async ()=>{
+  if(!srcImg) return;
+  const btn = document.getElementById('scanBtn');
+  const wrap = document.getElementById('progressWrap');
+  const bar = document.getElementById('progressBar'), txt = document.getElementById('progressText');
+  progressCb = (t, p)=>{ txt.textContent = t; bar.style.width = Math.round(Math.min(1,p)*100)+'%'; };
+  btn.disabled = true; btn.classList.add('opacity-50');
+  wrap.classList.remove('hidden'); msg.textContent = '';
+  const t0 = performance.now();
+  try{
+    let res = null;
+    try{ res = await scanTable(); }catch(e){ console.warn('Table scan failed, using page OCR', e); lastScan = null; }
+    if(!res || !res.rows.length){ lastScan = null; res = await scanPage(); }
+    window.__lastScan = res;
+    document.getElementById('rawText').value = (res.method === 'table' ? 'Method: table cells (tilt ' + res.skew.toFixed(2) + ' deg, perspective ' + (res.rectified ? 'corrected' : 'not corrected') + '). Confidence in brackets.\n\n' : 'Method: whole-page text (no table lines found).\n\n') + (res.text || '(nothing readable)');
+    document.getElementById('rawWrap').classList.remove('hidden');
+    if(!res.rows.length){
+      renderPreview();
+      msg.innerHTML = '<i class="fa-solid fa-triangle-exclamation mr-1"></i>No dated rows detected. Try a sharper, brighter photo taken straight on, or add rows manually.';
+      msg.className = 'text-sm mt-2 text-red-600';
+    } else {
+      if(res.method === 'table') drawOverlay(); else renderPreview();
+      const replace = rows.length && confirm('Replace the existing rows with the '+res.rows.length+' scanned rows?\n(Cancel = append)');
+      if(replace) rows = [];
+      res.rows.forEach(o=>{ const r = newRow(o); autoHoliday(r); rows.push(r); });
+      rows.sort((a,b)=> (a.date||'9').localeCompare(b.date||'9'));
+      renderTable();
+      const flagged = res.rows.reduce((n,r)=> n + ['date','timeIn','timeOut'].filter(f=>r.lc && r.lc[f]).length, 0);
+      const missing = res.rows.filter(r=>!r.timeIn || !r.timeOut).length;
+      msg.innerHTML = '<i class="fa-solid fa-circle-check mr-1"></i>' + res.rows.length + ' row(s) read in ' + Math.round((performance.now()-t0)/1000) + ' s' +
+        (flagged ? ' &mdash; <b>' + flagged + ' value(s) highlighted in amber</b>: please check those against the sheet.' : ' &mdash; all values read with high confidence.') +
+        (missing ? ' ' + missing + ' row(s) have a blank time.' : '') +
+        (res.method === 'table' ? ' Green boxes on the image = confident, amber = check, red = unreadable.' : ' (Page-text mode: please check every value.)');
+      msg.className = 'text-sm mt-2 text-emerald-700';
+    }
+  }catch(err){
+    console.error(err);
+    msg.textContent = 'OCR failed: ' + (err.message || err);
+    msg.className = 'text-sm mt-2 text-red-600';
+  }finally{
+    btn.disabled = false; btn.classList.remove('opacity-50');
+    wrap.classList.add('hidden'); bar.style.width = '0';
+  }
+};
+
+buildSettingsUI();
+renderTable();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* ===== PASTE YOUR TWO SUPABASE VALUES HERE ===== */
+const SUPABASE_URL = 'https://wkwvqeipvwscbqxaeleu.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_avgPf3dzZTtDqpisywV5MQ_7KzVAIFJ';
+/* =============================================== */
+(function(){
+  const $ = id => document.getElementById(id);
+  const say = t => { $('cloudMsg').textContent = t; };
+  if(SUPABASE_URL.startsWith('PASTE') || SUPABASE_KEY.startsWith('PASTE') || !window.supabase){
+    $('loginBox').classList.add('hidden');
+    say('Online saving is not set up yet. The calculator still works.');
+    return;
+  }
+  const db = window.supabase.createClient(SUPABASE_URL.trim(), SUPABASE_KEY.trim());
+
+  async function refresh(selected){
+    const { data, error } = await db.from('ot_sheets').select('id,name').order('updated_at', { ascending:false });
+    if(error) return say('Could not load your list: ' + error.message);
+    $('sheetList').replaceChildren(...data.map(s => new Option(s.name, s.id)));
+    if(selected) $('sheetList').value = selected;
+    if(!data.length) $('sheetList').add(new Option('No saved sheets yet', ''));
+  }
+  function show(session){
+    $('loginBox').classList.toggle('hidden', !!session);
+    $('cloudBox').classList.toggle('hidden', !session);
+    if(session) refresh();
+  }
+  db.auth.onAuthStateChange((event, session) => {
+    if(event === 'TOKEN_REFRESHED') return;
+    setTimeout(() => show(session), 0);
+  });
+
+  $('loginBtn').onclick = async () => {
+    say('Signing in...');
+    const { error } = await db.auth.signInWithPassword({ email:$('email').value.trim(), password:$('password').value });
+    $('password').value = '';
+    say(error ? 'Sign in failed: ' + error.message : 'Signed in.');
+  };
+  $('logoutBtn').onclick = async () => { await db.auth.signOut(); say('Signed out.'); };
+
+  $('saveOnline').onclick = async () => {
+    const name = $('reportName').value.trim();
+    if(!name) return say('Type a name in "Employee / note" first, for example: 4762 September.');
+    if(!rows.length) return say('There are no rows to save.');
+    const sheet = { rows: rows.map(({ src, id, ...r }) => r), settings: SETTINGS };
+    const { data, error } = await db.from('ot_sheets')
+      .upsert({ name, data: sheet, updated_at: new Date().toISOString() }, { onConflict:'user_id,name' })
+      .select('id').single();
+    if(error) return say('Save failed: ' + error.message);
+    await refresh(data.id);
+    say('Saved: ' + name);
+  };
+  $('openOnline').onclick = async () => {
+    const id = $('sheetList').value;
+    if(!id) return;
+    if(rows.length && !confirm('Replace the rows on screen with the saved sheet?')) return;
+    const { data, error } = await db.from('ot_sheets').select('name,data').eq('id', id).single();
+    if(error) return say('Could not open: ' + error.message);
+    SETTINGS = data.data.settings; saveSettings(); syncSettingsInputs();
+    rows = data.data.rows.map(newRow);
+    $('reportName').value = data.name;
+    renderTable();
+    say('Opened: ' + data.name);
+  };
+  $('deleteOnline').onclick = async () => {
+    const id = $('sheetList').value;
+    if(!id || !confirm('Delete this saved sheet for good?')) return;
+    const { error } = await db.from('ot_sheets').delete().eq('id', id);
+    if(error) return say('Delete failed: ' + error.message);
+    await refresh();
+    say('Deleted.');
+  };
+})();
+</script>
+</body>
+</html>
